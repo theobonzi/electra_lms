@@ -1,0 +1,475 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Electra LMS – Live Station</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <!-- Tailwind (CDN) -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    /* Simple power bar styles */
+    .bar-bg { height: 16px; border-radius: 8px; background: #e5e7eb; }
+    .bar-fill { height: 16px; border-radius: 8px; transition: width 200ms linear; }
+    .bar-seg { height: 16px; transition: width 200ms linear; }
+    .bar-fillwrap { height: 16px; border-radius: 8px; overflow: hidden; display: flex; }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-900">
+  <div class="max-w-5xl mx-auto p-4 space-y-6">
+    <header class="flex items-center justify-between">
+      <h1 class="text-2xl font-semibold">Electra LMS – Station Viewer</h1>
+      <div class="text-xs text-slate-500">Poll: 500 ms</div>
+    </header>
+
+    <!-- Station summary -->
+    <section id="station" class="p-4 bg-white rounded-xl shadow-sm space-y-3">
+      <div class="flex items-center gap-6">
+        <div>
+          <div class="text-sm text-slate-500">Grid capacity (kW)</div>
+          <div id="gridCapacity" class="text-xl font-semibold">—</div>
+        </div>
+        <div>
+          <div class="text-sm text-slate-500">Aux load (kW)</div>
+          <div id="auxLoad" class="text-xl font-semibold">—</div>
+        </div>
+        <div>
+          <div class="text-sm text-slate-500">Total allocated (kW)</div>
+          <div id="stationTotal" class="text-xl font-semibold">—</div>
+        </div>
+      </div>
+      <div class="space-y-1">
+        <div class="text-sm text-slate-500">Station usage (grid import)</div>
+        <div class="bar-bg">
+          <div id="stationBarFill" class="bar-fillwrap" style="width:0%">
+            <div id="stationBarAux" class="bar-seg bg-slate-400" style="width:0%"></div>
+            <div id="stationBarChargers" class="bar-seg bg-blue-500" style="width:0%"></div>
+            <div id="stationBarBattery" class="bar-seg bg-amber-400" style="width:0%"></div>
+          </div>
+        </div>
+        <div class="text-xs text-slate-500" id="stationBarLabel">—</div>
+        <div class="text-xs text-slate-500" id="batteryBreakdown" hidden>—</div>
+      </div>
+    </section>
+
+    <!-- Battery (BESS) -->
+    <section id="battery" class="p-4 bg-white rounded-xl shadow-sm space-y-3 hidden">
+      <div class="flex items-center justify-between">
+        <h2 class="text-lg font-semibold">Battery (BESS)</h2>
+        <div class="text-xs text-slate-500" id="batteryMode">—</div>
+      </div>
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div>
+          <div class="text-sm text-slate-500">SoC</div>
+          <div class="text-xl font-semibold"><span id="batterySoc">—</span> kWh <span class="text-sm text-slate-500">(<span id="batterySocPct">—</span>%)</span></div>
+        </div>
+        <div>
+          <div class="text-sm text-slate-500">Flow</div>
+          <div class="text-xl font-semibold"><span id="batteryFlow">—</span> kW</div>
+          <div class="text-xs text-slate-500" id="batteryFlowLabel">Discharge is positive, charge is negative</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Chargers grid -->
+    <section id="chargers" class="grid grid-cols-1 md:grid-cols-2 gap-4"></section>
+
+    <!-- Sessions table -->
+    <section class="p-4 bg-white rounded-xl shadow-sm">
+      <div class="flex items-center justify-between">
+        <h2 class="text-lg font-semibold">Active sessions</h2>
+        <div class="text-xs text-slate-500" id="sessionCount">0</div>
+      </div>
+      <div class="overflow-x-auto mt-2">
+        <table class="min-w-full text-sm">
+          <thead class="text-left text-slate-500">
+            <tr>
+              <th class="py-2 pr-4">Session</th>
+              <th class="py-2 pr-4">Charger</th>
+              <th class="py-2 pr-4">Connector</th>
+              <th class="py-2 pr-4">Allocated (kW)</th>
+              <th class="py-2 pr-4">Vehicle max (kW)</th>
+              <th class="py-2 pr-4">Energy (kWh)</th>
+              <th class="py-2 pr-4">SOC (%)</th>
+              <th class="py-2 pr-4">Consumed (kW)</th>
+              <th class="py-2 pr-4">ETA (min)</th>
+              <th class="py-2 pr-4"></th>
+            </tr>
+          </thead>
+          <tbody id="sessionRows" class="divide-y"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- Controls -->
+    <section class="p-4 bg-white rounded-xl shadow-sm space-y-3">
+      <h2 class="text-lg font-semibold">Controls</h2>
+      <form id="startForm" class="grid grid-cols-1 md:grid-cols-6 gap-3 items-end">
+        <div>
+          <label class="text-sm text-slate-600">Charger ID</label>
+          <input id="chargerId" value="CP001" class="mt-1 w-full rounded-lg border px-3 py-2" placeholder="CP001" />
+        </div>
+        <div>
+          <label class="text-sm text-slate-600">Connector ID</label>
+          <input id="connectorId" type="number" min="1" value="1" class="mt-1 w-full rounded-lg border px-3 py-2" placeholder="1" />
+        </div>
+        <div>
+          <label class="text-sm text-slate-600">Vehicle max (kW)</label>
+          <input id="vehicleMax" type="number" min="1" value="150" class="mt-1 w-full rounded-lg border px-3 py-2" placeholder="150" />
+        </div>
+        <div>
+          <label class="text-sm text-slate-600">Battery (kWh)</label>
+          <input id="batteryKwh" type="number" min="1" value="60"
+                 class="mt-1 w-full rounded-lg border px-3 py-2" placeholder="60" />
+        </div>        
+        <div>
+          <button class="w-full rounded-lg bg-blue-600 text-white px-4 py-2 hover:bg-blue-700">
+            Start session
+          </button>
+        </div>
+        <div>
+          <button id="stopSelected" type="button" class="w-full rounded-lg bg-rose-600 text-white px-4 py-2 hover:bg-rose-700 disabled:opacity-50" disabled>
+            Stop selected
+          </button>
+        </div>
+      </form>
+    </section>
+
+  </div>
+
+  <script>
+    // --- Config ---
+    const API = ""; // same origin (served under the same FastAPI)
+    const POLL_MS = 500;
+
+    // --- State for UI selection ---
+    let selectedSessionId = null;
+    let lastStatus = null;
+
+    // --- Helpers ---
+    function pct(n) { return Math.max(0, Math.min(100, n)); }
+    function fmt(n) { return (Math.round(n * 1000) / 1000).toFixed(2); }
+
+    // --- DOM refs ---
+    const gridCapacityEl = document.getElementById("gridCapacity");
+    const auxLoadEl = document.getElementById("auxLoad");
+    const stationTotalEl = document.getElementById("stationTotal");
+    const stationBarFillEl = document.getElementById("stationBarFill");
+    const stationBarAuxEl = document.getElementById("stationBarAux");
+    const stationBarChargersEl = document.getElementById("stationBarChargers");
+    const stationBarBatteryEl = document.getElementById("stationBarBattery");
+    const stationBarLabelEl = document.getElementById("stationBarLabel");
+    const batteryBreakdownEl = document.getElementById("batteryBreakdown");
+    const chargersEl = document.getElementById("chargers");
+    const sessionRowsEl = document.getElementById("sessionRows");
+    const sessionCountEl = document.getElementById("sessionCount");
+    const startForm = document.getElementById("startForm");
+    const stopBtn = document.getElementById("stopSelected");
+    const chargerIdInput = document.getElementById("chargerId");
+    const connectorIdInput = document.getElementById("connectorId");
+    const vehicleMaxInput = document.getElementById("vehicleMax");
+    const batteryKwhInput = document.getElementById("batteryKwh");
+    const batterySection = document.getElementById("battery");
+    const batterySocEl = document.getElementById("batterySoc");
+    const batteryModeEl = document.getElementById("batteryMode");
+    const batteryFlowEl = document.getElementById("batteryFlow");
+    const batterySocPctEl = document.getElementById("batterySocPct");
+
+    // --- Fetch status ---
+    async function fetchStatus() {
+      const res = await fetch(`${API}/station/status`);
+      if (!res.ok) throw new Error("status fetch failed");
+      return res.json();
+    }
+
+    function fmtETA(minutes) {
+      if (minutes == null) return "—";
+
+      const totalSeconds = Math.round(minutes * 60);
+      const h = Math.floor(totalSeconds / 3600);
+      const m = Math.floor((totalSeconds % 3600) / 60);
+      const s = totalSeconds % 60;
+
+      if (h > 0) {
+        return `${h}h ${m}m ${s}s`;
+      } else if (m > 0) {
+        return `${m}m ${s}s`;
+      } else {
+        return `${s}s`;
+      }
+    }
+
+    // --- Renderers ---
+    function renderStation(s) {
+      const grid = Number(s.gridCapacity);
+      const aux = Number(s.auxLoad);
+      const total = Number(s.totals.station);
+      gridCapacityEl.textContent = fmt(grid);
+      auxLoadEl.textContent = fmt(aux);
+      stationTotalEl.textContent = fmt(total);
+
+      const b2s = Number(s.batteryToStationKw ?? 0);
+      const s2b = Number(s.stationToBatteryKw ?? 0);
+      const chargersFromGrid = Math.max(0, total - b2s);
+      const batteryCharge = Math.max(0, s2b);
+      const gridImport = chargersFromGrid + batteryCharge + aux;
+
+      // Outer fill width = total import / grid capacity
+      const usagePct = grid > 0 ? pct((gridImport / grid) * 100) : 0;
+      stationBarFillEl.style.width = usagePct + "%";
+
+      // Inner segments proportion of current import (sum to 100%)
+      if (gridImport > 0) {
+        stationBarAuxEl.style.width = pct((aux / gridImport) * 100) + "%";
+        stationBarChargersEl.style.width = pct((chargersFromGrid / gridImport) * 100) + "%";
+        stationBarBatteryEl.style.width = pct((batteryCharge / gridImport) * 100) + "%";
+      } else {
+        stationBarAuxEl.style.width = "0%";
+        stationBarChargersEl.style.width = "0%";
+        stationBarBatteryEl.style.width = "0%";
+      }
+
+      stationBarLabelEl.textContent = `${fmt(gridImport)} kW import (aux ${fmt(aux)} + chargers ${fmt(chargersFromGrid)} + BESS charge ${fmt(batteryCharge)}) / cap ${fmt(grid)} kW (${fmt(usagePct)}%)`;
+
+      // Battery breakdown: show how much of station total is supplied by battery vs grid
+      if (typeof s.batteryToStationKw === 'number' || typeof s.stationToBatteryKw === 'number') {
+        batteryBreakdownEl.hidden = false;
+        if (b2s > 0) {
+          const gridShare = Math.max(0, total - b2s);
+          batteryBreakdownEl.textContent = `From battery: ${fmt(b2s)} kW, From grid to chargers: ${fmt(gridShare)} kW`;
+        } else if (s2b > 0) {
+          batteryBreakdownEl.textContent = `Battery charging: ${fmt(s2b)} kW (grid spare), Chargers from grid: ${fmt(total)} kW`;
+        } else {
+          batteryBreakdownEl.textContent = `Chargers from grid: ${fmt(total)} kW`;
+        }
+      } else {
+        batteryBreakdownEl.hidden = true;
+      }
+    }
+
+    function renderBattery(s) {
+      const socKwh = s.batterySocKwh;
+      const mode = s.batteryMode || "IDLE";
+      if (socKwh == null) {
+        // Hide card when no battery configured
+        batterySection.classList.add("hidden");
+        return;
+      }
+      batterySection.classList.remove("hidden");
+
+      batterySocEl.textContent = fmt(Number(socKwh));
+      if (typeof s.batteryCapacityKwh === 'number' && typeof s.batterySocPct === 'number') {
+        batterySocPctEl.textContent = fmt(Number(s.batterySocPct));
+      } else {
+        batterySocPctEl.textContent = '—';
+      }
+      batteryModeEl.textContent = mode;
+
+      // Flow derived from clamped API fields (never exceeds battery power):
+      // positive => discharge (battery -> station), negative => charge (station -> battery)
+      const b2s = Number(s.batteryToStationKw ?? 0);
+      const s2b = Number(s.stationToBatteryKw ?? 0);
+      const flow = b2s > 0 ? b2s : (s2b > 0 ? -s2b : 0);
+      batteryFlowEl.textContent = fmt(flow);
+
+      // No bar anymore; only numeric flow and mode are displayed.
+    }
+
+    function renderChargers(s) {
+        const byCh = s.totals.byCharger || {};
+        const caps = s.chargerCaps || {};
+        const conns = s.chargerConnectors || {};
+        const occ = s.connectorOccupancy || {};
+
+        chargersEl.innerHTML = "";
+
+        Object.keys(conns).sort().forEach((cid) => {
+            const cap = caps[cid] ?? 0;
+            const allocated = byCh[cid] ?? 0;
+            const usagePct = cap > 0 ? Math.min(100, (allocated / cap) * 100) : 0;
+
+            const card = document.createElement("div");
+            card.className = "p-4 bg-white rounded-xl shadow-sm space-y-3";
+
+            // Title + power bar
+            const title = document.createElement("div");
+            title.className = "font-medium";
+            title.textContent = `Charger ${cid}`;
+            const barBg = document.createElement("div");
+            barBg.className = "bar-bg";
+            const barFill = document.createElement("div");
+            barFill.className = "bar-fill bg-emerald-500";
+            barFill.style.width = usagePct + "%";
+            barBg.appendChild(barFill);
+            const label = document.createElement("div");
+            label.className = "text-xs text-slate-500";
+            label.textContent = `${fmt(allocated)} kW / cap ${fmt(cap)} kW (${fmt(usagePct)}%)`;
+
+            // Connector slots
+            const slots = document.createElement("div");
+            slots.className = "flex gap-2 flex-wrap";
+            const busy = new Set((occ[cid] || []));
+            const count = conns[cid] || 0;
+            for (let i = 1; i <= count; i++) {
+            const slot = document.createElement("div");
+            const isBusy = busy.has(i);
+            slot.className = `px-2 py-1 rounded border text-xs ${isBusy ? "bg-rose-50 border-rose-200 text-rose-700" : "bg-emerald-50 border-emerald-200 text-emerald-700"}`;
+            slot.textContent = isBusy ? `Conn ${i}: busy` : `Conn ${i}: free`;
+            slots.appendChild(slot);
+            }
+
+            card.appendChild(title);
+            card.appendChild(barBg);
+            card.appendChild(label);
+            card.appendChild(slots);
+            chargersEl.appendChild(card);
+        });
+    }
+
+    async function updateVehicleMax(sessionId, newVehicleMaxKw) {
+        const res = await fetch(`${API}/sessions/${sessionId}/power-update`, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ vehicleMaxPower: Number(newVehicleMaxKw) }),
+        });
+        if (!res.ok) {
+            const t = await res.text();
+            console.error("power-update failed:", res.status, t);
+            alert(`power-update failed: ${res.status}`);
+            return null;
+        }
+        return res.json(); // { newAllocatedPower: ... }
+        }
+
+    function renderSessions(s) {
+      sessionRowsEl.innerHTML = "";
+      const rows = s.activeSessions || [];
+      sessionCountEl.textContent = `${rows.length} active`;
+      rows.forEach(row => {
+        const capacity = Number(row.batteryCapacityKwh ?? 0);
+        const energy   = Number(row.energyKwh ?? 0);
+        const powerKw  = Number(row.consumedPower ?? 0);
+
+        const remainingKwh = Math.max(0, capacity - energy);
+        const etaMin = powerKw > 0 ? (remainingKwh / powerKw) * 60 : null;
+        
+        const tr = document.createElement("tr");
+        tr.className = "hover:bg-slate-50 cursor-pointer";
+        tr.onclick = () => {
+          selectedSessionId = row.sessionId;
+          stopBtn.disabled = false;
+          Array.from(sessionRowsEl.children).forEach(el => el.classList.remove("ring", "ring-blue-400"));
+          tr.classList.add("ring", "ring-blue-400");
+        };
+        tr.innerHTML = `
+          <td class="py-2 pr-4 font-mono text-xs">${row.sessionId}</td>
+          <td class="py-2 pr-4">${row.chargerId}</td>
+          <td class="py-2 pr-4">${row.connectorId}</td>
+          <td class="py-2 pr-4">${fmt(row.allocatedPower)}</td>
+          <td class="py-2 pr-4">${fmt(row.vehicleMaxPower)}</td>
+          <td class="py-2 pr-4">${fmt(row.energyKwh)} / ${fmt(row.batteryCapacityKwh)}</td>
+          <td class="py-2 pr-4">${fmt(row.socPct)}%</td>
+          <td class="py-2 pr-4">${fmt(row.consumedPower)}</td>
+          <td class="py-2 pr-4">${fmtETA(etaMin)}</td>
+          <td class="py-2 pr-4">
+            <button data-sid="${row.sessionId}" class="inline-block rounded bg-rose-600 text-white px-3 py-1 text-xs hover:bg-rose-700 stop-one">
+              Stop
+            </button>
+          </td>
+        `;
+        sessionRowsEl.appendChild(tr);
+      });
+
+      // Wire "Stop" buttons per row
+      document.querySelectorAll(".stop-one").forEach(btn => {
+        btn.addEventListener("click", async (e) => {
+          e.stopPropagation();
+          const sid = e.currentTarget.getAttribute("data-sid");
+          await stopSession(sid);
+        });
+      });
+
+      document.querySelectorAll(".preset").forEach(btn => {
+      btn.addEventListener("click", async (e) => {
+          const sid = e.currentTarget.getAttribute("data-sid");
+          const val = Number(e.currentTarget.getAttribute("data-val"));
+
+          const label = e.currentTarget.parentElement.querySelector(".vehmax-label");
+          if (label) label.textContent = fmt(val);
+
+          await updateVehicleMax(sid, val);
+
+          tick();
+      });
+      });
+
+      // Disable global stop button if nothing selected
+      if (!selectedSessionId || !rows.find(r => r.sessionId === selectedSessionId)) {
+        selectedSessionId = null;
+        stopBtn.disabled = true;
+      }
+    }
+
+    // --- API actions ---
+    async function startSession(chargerId, connectorId, vehicleMaxPower, batteryCapacityKwh) {
+      const res = await fetch(`${API}/sessions`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ chargerId, connectorId, vehicleMaxPower, batteryCapacityKwh }),
+      });
+      if (!res.ok) {
+        const t = await res.text();
+        alert(`Failed to start session: ${t}`);
+        return null;
+      }
+      return res.json();
+    }
+
+    async function stopSession(sessionId) {
+      const res = await fetch(`${API}/sessions/${sessionId}/stop`, { method: "POST" });
+      if (!res.ok) {
+        alert(`Failed to stop session: ${await res.text()}`);
+      }
+      // immediate refresh
+      tick();
+    }
+
+    // --- Form handlers ---
+    startForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const chargerId = (chargerIdInput.value || "").trim();
+      const connectorId = Number(connectorIdInput.value || "1");
+      const vehicleMax = Number(vehicleMaxInput.value || "150");
+      const batteryKwh = Number(batteryKwhInput.value || "60");
+      if (!chargerId || connectorId < 1 || vehicleMax <= 0 || batteryKwh <= 0) {
+        alert("Please provide valid charger, connector, vehicle max, and battery (kWh).");
+        return;
+      }
+      await startSession(chargerId, connectorId, vehicleMax, batteryKwh);
+      // immediate refresh
+      tick();
+      // convenience: keep the last values filled
+    });
+
+    stopBtn.addEventListener("click", async () => {
+      if (selectedSessionId) await stopSession(selectedSessionId);
+    });
+
+    // --- Poll loop ---
+    async function tick() {
+      try {
+        const s = await fetchStatus();
+        lastStatus = s;
+        renderStation(s);
+        renderBattery(s);
+        renderChargers(s);
+        renderSessions(s);
+      } catch (e) {
+        console.error(e);
+      }
+    }
+
+    setInterval(tick, POLL_MS);
+    tick(); // first draw
+  </script>
+</body>
+</html>

@@ -1,0 +1,24 @@
+Load Management Algorithm
+=========================
+
+Objective
+---------
+
+Allocate station power fairly to active sessions while respecting:
+
+- Station budget: ``grid_capacity - aux_load (+ optional BESS headroom)``
+- Per‑charger caps (shared among their connectors)
+- Each vehicle's instantaneous maximum acceptance
+
+Approach
+--------
+
+``app.core.allocate.allocate_power`` runs an iterative, fair‑share process:
+
+1. Compute station budget (grid minus aux plus optional BESS headroom)
+2. Distribute a common increment to all active sessions
+3. Clamp when any limit is reached (vehicle, charger, or station budget)
+4. Repeat until no progress is possible
+
+The result is stable and easy to reason about, avoiding oscillations.
+

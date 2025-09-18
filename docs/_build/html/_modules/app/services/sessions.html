@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+
+<html lang="en" data-content_root="../../../">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>app.services.sessions &#8212; Electra LMS  documentation</title>
+    <link rel="stylesheet" type="text/css" href="../../../_static/pygments.css?v=d1102ebc" />
+    <link rel="stylesheet" type="text/css" href="../../../_static/basic.css?v=b08954a9" />
+    <link rel="stylesheet" type="text/css" href="../../../_static/alabaster.css?v=27fed22d" />
+    <script src="../../../_static/documentation_options.js?v=5929fcd5"></script>
+    <script src="../../../_static/doctools.js?v=9bcbadda"></script>
+    <script src="../../../_static/sphinx_highlight.js?v=dc90522c"></script>
+    <link rel="index" title="Index" href="../../../genindex.html" />
+    <link rel="search" title="Search" href="../../../search.html" />
+   
+  <link rel="stylesheet" href="../../../_static/custom.css" type="text/css" />
+  
+
+  
+  
+
+  </head><body>
+  
+
+    <div class="document">
+      <div class="documentwrapper">
+        <div class="bodywrapper">
+          
+
+          <div class="body" role="main">
+            
+  <h1>Source code for app.services.sessions</h1><div class="highlight"><pre>
+<span></span><span class="sd">&quot;&quot;&quot;Session service.</span>
+
+<span class="sd">Thin coordination layer between API routes, global runtime state, and the</span>
+<span class="sd">allocator. Keeps the business flow readable and side‑effect boundaries clear.</span>
+
+<span class="sd">Responsibilities:</span>
+<span class="sd">- create/stop sessions (delegated to app.state)</span>
+<span class="sd">- recompute power allocations on every relevant event</span>
+<span class="sd">- surface a simple return value to API (allocated kW for newly started session)</span>
+<span class="sd">&quot;&quot;&quot;</span>
+
+<span class="kn">from</span> <span class="nn">__future__</span> <span class="kn">import</span> <span class="n">annotations</span>
+<span class="kn">from</span> <span class="nn">typing</span> <span class="kn">import</span> <span class="n">Optional</span>
+<span class="kn">from</span> <span class="nn">app</span> <span class="kn">import</span> <span class="n">state</span>
+<span class="kn">from</span> <span class="nn">app.core.allocate</span> <span class="kn">import</span> <span class="n">allocate_power</span>
+
+<div class="viewcode-block" id="start_session">
+<a class="viewcode-back" href="../../../modules.html#app.services.sessions.start_session">[docs]</a>
+<span class="k">def</span> <span class="nf">start_session</span><span class="p">(</span><span class="n">charger_id</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">connector_id</span><span class="p">:</span> <span class="nb">int</span><span class="p">,</span> <span class="n">vehicle_max_kw</span><span class="p">:</span> <span class="nb">float</span><span class="p">,</span> <span class="n">battery_capacity_kwh</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="nb">float</span><span class="p">]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">&quot;&quot;&quot;Create a session, recompute allocations, return (session, allocated_kw).&quot;&quot;&quot;</span>
+    <span class="n">sess</span> <span class="o">=</span> <span class="n">state</span><span class="o">.</span><span class="n">create_session</span><span class="p">(</span><span class="n">charger_id</span><span class="p">,</span> <span class="n">connector_id</span><span class="p">,</span> <span class="n">vehicle_max_kw</span><span class="p">,</span> <span class="n">battery_capacity_kwh</span><span class="o">=</span><span class="n">battery_capacity_kwh</span><span class="p">)</span>
+    <span class="n">_recompute</span><span class="p">()</span>
+    <span class="c1"># Read back from state (avoid poking internal runtime structures)</span>
+    <span class="n">s</span> <span class="o">=</span> <span class="n">state</span><span class="o">.</span><span class="n">get_session</span><span class="p">(</span><span class="n">sess</span><span class="o">.</span><span class="n">id</span><span class="p">)</span>
+    <span class="k">return</span> <span class="n">sess</span><span class="p">,</span> <span class="p">(</span><span class="n">s</span><span class="o">.</span><span class="n">allocated_kw</span> <span class="k">if</span> <span class="n">s</span> <span class="k">else</span> <span class="mf">0.0</span><span class="p">)</span></div>
+
+
+<div class="viewcode-block" id="stop_session">
+<a class="viewcode-back" href="../../../modules.html#app.services.sessions.stop_session">[docs]</a>
+<span class="k">def</span> <span class="nf">stop_session</span><span class="p">(</span><span class="n">session_id</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">&quot;&quot;&quot;Stop a session and recompute allocations.&quot;&quot;&quot;</span>
+    <span class="n">state</span><span class="o">.</span><span class="n">stop_session</span><span class="p">(</span><span class="n">session_id</span><span class="p">)</span>
+    <span class="n">_recompute</span><span class="p">()</span></div>
+
+
+<div class="viewcode-block" id="power_update">
+<a class="viewcode-back" href="../../../modules.html#app.services.sessions.power_update">[docs]</a>
+<span class="k">def</span> <span class="nf">power_update</span><span class="p">(</span><span class="n">session_id</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="o">*</span><span class="p">,</span> <span class="n">consumed_kw</span><span class="p">:</span> <span class="nb">float</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+                 <span class="n">vehicle_max_kw</span><span class="p">:</span> <span class="nb">float</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+                 <span class="n">offered_kw</span><span class="p">:</span> <span class="nb">float</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">&quot;&quot;&quot;Optional for later: update telemetry and/or dynamic demand, then recompute.&quot;&quot;&quot;</span>
+    <span class="n">s</span> <span class="o">=</span> <span class="n">state</span><span class="o">.</span><span class="n">update_power_feedback</span><span class="p">(</span><span class="n">session_id</span><span class="p">,</span>
+                                    <span class="n">consumed_kw</span><span class="o">=</span><span class="n">consumed_kw</span><span class="p">,</span>
+                                    <span class="n">vehicle_max_kw</span><span class="o">=</span><span class="n">vehicle_max_kw</span><span class="p">,</span>
+                                    <span class="n">offered_kw</span><span class="o">=</span><span class="n">offered_kw</span><span class="p">)</span>
+    <span class="k">if</span> <span class="n">s</span><span class="p">:</span>
+        <span class="n">_recompute</span><span class="p">()</span>
+    <span class="k">return</span> <span class="n">s</span></div>
+
+
+<span class="k">def</span> <span class="nf">_recompute</span><span class="p">()</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">&quot;&quot;&quot;Run the allocator and persist allocations to state.&quot;&quot;&quot;</span>
+    <span class="n">cfg</span> <span class="o">=</span> <span class="n">state</span><span class="o">.</span><span class="n">get_config</span><span class="p">()</span>
+    <span class="n">sessions</span> <span class="o">=</span> <span class="n">state</span><span class="o">.</span><span class="n">list_sessions</span><span class="p">()</span>
+    <span class="n">extra_kw</span> <span class="o">=</span> <span class="mf">0.0</span>
+    <span class="k">try</span><span class="p">:</span>
+        <span class="n">extra_kw</span> <span class="o">=</span> <span class="n">state</span><span class="o">.</span><span class="n">battery_available_discharge_kw</span><span class="p">()</span>
+    <span class="k">except</span> <span class="ne">Exception</span><span class="p">:</span>
+        <span class="n">extra_kw</span> <span class="o">=</span> <span class="mf">0.0</span>
+
+    <span class="n">alloc</span> <span class="o">=</span> <span class="n">allocate_power</span><span class="p">(</span>
+        <span class="n">sessions</span><span class="o">=</span><span class="n">sessions</span><span class="p">,</span>
+        <span class="n">chargers</span><span class="o">=</span><span class="nb">list</span><span class="p">(</span><span class="n">state</span><span class="o">.</span><span class="n">charger_config_map</span><span class="p">()</span><span class="o">.</span><span class="n">values</span><span class="p">()),</span>
+        <span class="n">grid_capacity_kw</span><span class="o">=</span><span class="n">cfg</span><span class="o">.</span><span class="n">grid_capacity_kw</span><span class="p">,</span>
+        <span class="n">aux_load_kw</span><span class="o">=</span><span class="n">cfg</span><span class="o">.</span><span class="n">aux_load_kw</span><span class="p">,</span>
+        <span class="n">extra_station_kw</span><span class="o">=</span><span class="n">extra_kw</span><span class="p">,</span>
+    <span class="p">)</span>
+    <span class="n">state</span><span class="o">.</span><span class="n">save_allocations</span><span class="p">(</span><span class="n">alloc</span><span class="p">)</span>
+</pre></div>
+
+          </div>
+          
+        </div>
+      </div>
+      <div class="sphinxsidebar" role="navigation" aria-label="Main">
+        <div class="sphinxsidebarwrapper">
+<h1 class="logo"><a href="../../../index.html">Electra LMS</a></h1>
+
+
+
+
+
+
+
+
+
+<search id="searchbox" style="display: none" role="search">
+    <div class="searchformwrapper">
+    <form class="search" action="../../../search.html" method="get">
+      <input type="text" name="q" aria-labelledby="searchlabel" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="Search"/>
+      <input type="submit" value="Go" />
+    </form>
+    </div>
+</search>
+<script>document.getElementById('searchbox').style.display = "block"</script><h3>Navigation</h3>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../../../overview.html">Overview</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../architecture.html">Architecture</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../algorithm.html">Load Management Algorithm</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../api_http.html">HTTP API</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../running.html">Running &amp; Testing</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../modules.html">Module Reference</a></li>
+</ul>
+
+<div class="relations">
+<h3>Related Topics</h3>
+<ul>
+  <li><a href="../../../index.html">Documentation overview</a><ul>
+  <li><a href="../../index.html">Module code</a><ul>
+  </ul></li>
+  </ul></li>
+</ul>
+</div>
+
+
+
+
+
+
+
+
+        </div>
+      </div>
+      <div class="clearer"></div>
+    </div>
+    <div class="footer">
+      &#169;2025, Electra LMS Contributors.
+      
+      |
+      Powered by <a href="https://www.sphinx-doc.org/">Sphinx 8.2.3</a>
+      &amp; <a href="https://alabaster.readthedocs.io">Alabaster 1.0.0</a>
+      
+    </div>
+
+    
+
+    
+  </body>
+</html>

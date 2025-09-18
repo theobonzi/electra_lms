@@ -1,0 +1,17 @@
+{
+    "stationId": "ELECTRA_DEMO",
+    "gridCapacity": 400,
+    "auxLoad": 3,
+    "chargers": [
+      {"id": "CP001", "maxPower": 200, "connectors": 8},
+      {"id": "CP002", "maxPower": 800, "connectors": 2}
+    ],
+    "battery": {
+      "initialCapacity": 200,
+      "power": 200,
+      "initialSocKwh": 198,
+      "minSocPct": 10,
+      "chargeTargetPct": 90
+    }
+  }
+  
